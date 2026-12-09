@@ -34,6 +34,14 @@ class ForwardingTests(unittest.TestCase):
         _, forwarded = _parse(["--port", "1", "--", "--host", "10.0.0.7"])
         self.assertEqual(forwarded, ("--host", "10.0.0.7"))
 
+    def test_prefixes_of_own_options_are_forwarded(self) -> None:
+        """A dsh flag that starts like one of ours must not be swallowed."""
+        args, forwarded = _parse(["--dev", "--work", "/tmp", "--conf", "x.yml"])
+        self.assertEqual(forwarded, ("--dev", "--work", "/tmp", "--conf", "x.yml"))
+        self.assertIsNone(args.devtools)
+        self.assertIsNone(args.workspace)
+        self.assertIsNone(args.config)
+
 
 if __name__ == "__main__":
     unittest.main()

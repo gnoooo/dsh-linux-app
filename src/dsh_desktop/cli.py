@@ -56,6 +56,9 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Run DeepSeek Harness in a native desktop window.",
         epilog=_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        # Unknown options go to `dsh web`, so prefix matching would hijack a dsh
+        # flag that merely starts like one of ours (`--dev`, `--conf`, ...).
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--version",
