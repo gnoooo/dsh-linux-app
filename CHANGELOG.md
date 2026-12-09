@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Native GTK 3 / WebKitGTK 4.1 window for the `dsh web` GUI, with an
   application icon, desktop entry, and keyboard shortcuts. No browser runtime is
-  bundled; the distribution's WebKitGTK is used.
+  bundled, the distribution's WebKitGTK is used.
 - Backend supervision: `dsh web --no-open --port 0` runs in its own process
   group, its tokenised `dsh web: <url>` line is read and loaded as the first
   WebView navigation, and the group is stopped with `SIGTERM`/`SIGKILL` when the

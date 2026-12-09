@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# manage.sh — small project manager for dsh-desktop (Python + uv + GTK/WebKitGTK).
+# manage.sh: small project manager for dsh-desktop (Python + uv + GTK/WebKitGTK).
 #
 # Commands: ./manage.sh help
-# This is deliberately a subset of packrat/manage.sh: no pytest (the suite is
-# unittest), no Rust/npm/Flatpak machinery. The desktop runtime cannot be
-# checked by a version string, so it is checked by importing Gtk 3.0 and
-# WebKit2 4.1, exactly as the app does.
+# The test suite is plain unittest, so there is no pytest step. The desktop
+# runtime cannot be checked by a version string, so it is checked by importing
+# Gtk 3.0 and WebKit2 4.1, exactly as the app does.
 
 set -euo pipefail
 
@@ -24,7 +23,7 @@ DESKTOP_IN="$REPO_ROOT/assets/dsh-desktop.desktop.in"
 
 SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
-# sysexits.h-compatible exit codes (64–78), same convention as packrat.
+# sysexits.h-compatible exit codes (64 to 78).
 EXIT_ERROR=1
 EXIT_USAGE=64
 EXIT_DATAERR=65
