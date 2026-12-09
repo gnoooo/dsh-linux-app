@@ -1,0 +1,156 @@
+name: Release
+
+# Pushing a vX.Y.Z tag builds every distribution and system package, tests the
+# packages on each target, and drafts a GitHub release with checksums and
+# build provenance attestations. Publishing the draft stays a manual step.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build a draft release for (vX.Y.Z)"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  dist:
+    name: Verify and build distributions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Check versions against the tag
+        run: NO_COLOR=1 ./manage.sh check --tag "$TAG"
+
+      - name: Run the test suite
+        run: PYTHONPATH=src python -m unittest discover -s tests
+
+      - name: Build sdist and wheel
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          uv build --out-dir release-dist
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: release-dist/*
+          if-no-files-found: error
+
+  packages:
+    name: "Package (${{ matrix.format }})"
+    needs: dist
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        format: [deb, rpm, arch]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+
+      - name: Download distributions
+        uses: actions/download-artifact@v7
+        with:
+          name: dist
+          path: release-dist
+
+      - name: Build and install-test the package
+        # --dist packages the exact sdist that is published, so the checksum in
+        # the generated PKGBUILD matches the release asset.
+        run: NO_COLOR=1 DSH_DESKTOP_CONTAINER=docker ./manage.sh package ${{ matrix.format }} --test --dist release-dist
+
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.format }}
+          path: |
+            dist/packages/*.deb
+            dist/packages/*.rpm
+            dist/packages/*.pkg.tar.zst
+            dist/packages/PKGBUILD
+            dist/packages/SRCINFO
+          if-no-files-found: error
+
+  release:
+    name: Draft the GitHub release
+    needs: [dist, packages]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Download distributions and packages
+        uses: actions/download-artifact@v7
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Write checksums
+        working-directory: assets
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: assets/*
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          version="${TAG#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md has no section for $version" >&2
+            exit 1
+          fi
+          {
+            echo
+            echo "## Verify the download"
+            echo
+            echo '```bash'
+            echo 'sha256sum --check --ignore-missing SHA256SUMS'
+            echo "gh attestation verify <file> --repo $GITHUB_REPOSITORY"
+            echo '```'
+          } >> notes.md
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" assets/* \
+            --draft --verify-tag \
+            --title "dsh-desktop ${TAG#v}" \
+            --notes-file notes.md
