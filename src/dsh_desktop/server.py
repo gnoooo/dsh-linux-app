@@ -33,6 +33,15 @@ NPX_PACKAGE = "@deepseek-ai/dsh"
 #: ``dsh web: listening on ...`` warnings, so a URL must follow the prefix.
 URL_LINE = re.compile(r"^dsh web:\s+(?P<url>https?://\S+)\s*$")
 
+#: The query parameter carrying the one-time GUI token, masked in the log file.
+_TOKEN_PARAM = re.compile(r"([?&]token=)[^&#\s\"']+")
+
+
+def redact(text: str) -> str:
+    """Mask the GUI token in a line of backend output."""
+    return _TOKEN_PARAM.sub(r"\1<redacted>", text)
+
+
 #: How many backend output lines to keep for the failure screen.
 LOG_TAIL = 400
 
@@ -62,6 +71,21 @@ _SYSTEM_PATHS = (
 )
 
 _VERSION_IN_PATH = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+
+
+def _open_private_log(path: Path):
+    """Open ``path`` for writing, readable by the owner only.
+
+    The log is the backend's output, which can include paths and prompts, so it
+    gets the same 0600 treatment as the WebKit profile around it.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)  # an older log may predate this mode
+    except OSError:
+        pass
+    return os.fdopen(fd, "w", encoding="utf-8", errors="replace")
 
 
 class LaunchError(Exception):
@@ -415,10 +439,9 @@ class DshServer:
         self._env = env
 
         if self.log_path is not None:
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
             try:
-                self._log_handle = self.log_path.open("w", encoding="utf-8", errors="replace")
-                self._log_handle.write(f"# {self.describe()}\n# cwd={cwd}\n")
+                self._log_handle = _open_private_log(self.log_path)
+                self._log_handle.write(redact(f"# {self.describe()}\n# cwd={cwd}\n"))
                 self._log_handle.flush()
             except OSError:
                 self._log_handle = None
@@ -518,7 +541,7 @@ class DshServer:
             handle = self._log_handle
             if handle is not None:
                 try:
-                    handle.write(line + "\n")
+                    handle.write(redact(line) + "\n")
                     handle.flush()
                 except OSError:
                     pass
@@ -618,5 +641,6 @@ __all__ = [
     "candidate_paths",
     "child_path",
     "probe_node_version",
+    "redact",
     "resolve_command",
 ]

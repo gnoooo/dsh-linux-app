@@ -277,6 +277,25 @@ class DshServerTests(unittest.TestCase):
         self.assertIsNone(server.pid)
         self.assertFalse(server.running)
 
+    def test_log_is_private_and_token_is_masked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "state/dsh-web.log"
+            log.parent.mkdir()
+            log.write_text("old\n")
+            log.chmod(0o644)
+            server = self._server(_EMIT_URL, startup_timeout=0, log_path=log)
+            server.start()
+            try:
+                self.assertEqual(
+                    server.wait_for_url(timeout=20), "http://127.0.0.1:4567/?token=deadbeef"
+                )
+            finally:
+                server.stop()
+            self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+            text = log.read_text()
+            self.assertNotIn("deadbeef", text)
+            self.assertIn("dsh web: http://127.0.0.1:4567/?token=<redacted>", text)
+
     def test_extra_args_come_before_the_app_flags(self) -> None:
         """A launcher flag such as --patch must precede --no-open.
 
@@ -321,7 +340,7 @@ class DshServerTests(unittest.TestCase):
             finally:
                 server.stop()
             content = log_path.read_text()
-            self.assertIn("dsh web: http://127.0.0.1:4567/?token=deadbeef", content)
+            self.assertIn("dsh web: http://127.0.0.1:4567/?token=<redacted>", content)
 
 
 class ChildPathTests(unittest.TestCase):
