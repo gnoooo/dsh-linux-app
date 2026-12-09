@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Options passed through to `dsh web` on the command line are now added after
+  `args` from `config.toml` instead of replacing them.
+- The backend log is created owner-only (0600) and the GUI token is masked in it.
+
+### Fixed
+
+- Closing the window now stops every process of the backend group, including
+  ones the agent started that outlived the `dsh` process.
+- Options that merely start like a dsh-desktop option (`--dev`, `--conf`,
+  `--work`) are forwarded to `dsh web` instead of being taken as abbreviations.
+- Starting and restarting the backend no longer freezes the window: Node.js
+  probes and the shutdown grace period run off the GTK main thread.
+- The installed desktop entry quotes its `Exec` path, so a checkout under a
+  directory with spaces gets a working menu entry.
+- `--check` reports the dsh version using the same `PATH` as a real launch.
+- On X11 the window's `WM_CLASS` matches the desktop entry, so the taskbar shows
+  the right icon.
+
 ## [0.1.0] - 2026-11-14
 
 ### Added
