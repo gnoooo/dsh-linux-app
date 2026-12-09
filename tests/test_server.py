@@ -237,6 +237,37 @@ class DshServerTests(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(codes, [])
 
+    def test_stop_kills_processes_left_behind_by_the_leader(self) -> None:
+        """The agent's own children must not outlive the window."""
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "child.pid"
+            launcher = _write_exe(
+                Path(tmp) / "dsh",
+                f"#!/bin/sh\nsleep 300 &\necho $! > {pid_file}\nexit 0\n",
+            )
+            server = DshServer(
+                LaunchCommand((str(launcher),), tmp, "test"), startup_timeout=0
+            )
+            server.start()
+            for _ in range(100):
+                if pid_file.exists() and pid_file.read_text().strip():
+                    break
+                time.sleep(0.05)
+            child = int(pid_file.read_text())
+            time.sleep(0.2)  # let the leader exit first
+            server.stop()
+            alive = True
+            for _ in range(40):
+                try:
+                    os.kill(child, 0)
+                except ProcessLookupError:
+                    alive = False
+                    break
+                time.sleep(0.05)
+            if alive:
+                os.kill(child, 9)
+            self.assertFalse(alive, "a grandchild survived DshServer.stop()")
+
     def test_extra_args_come_before_the_app_flags(self) -> None:
         """A launcher flag such as --patch must precede --no-open.
 

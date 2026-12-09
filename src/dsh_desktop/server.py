@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -458,16 +459,13 @@ class DshServer:
         self._cancel_timer()
 
         proc = self._proc
-        if proc is not None and proc.poll() is None:
+        # The group is signalled even when the leader has already exited: the
+        # agent may have started processes that outlive the Node server.
+        if proc is not None and self._group_alive(proc):
             self._signal_group(proc, signal.SIGTERM)
-            try:
-                proc.wait(timeout=self.stop_timeout)
-            except subprocess.TimeoutExpired:
+            if not self._wait_group(proc, self.stop_timeout):
                 self._signal_group(proc, signal.SIGKILL)
-                try:
-                    proc.wait(timeout=5.0)
-                except subprocess.TimeoutExpired:
-                    pass
+                self._wait_group(proc, 5.0)
 
         for thread in self._threads:
             thread.join(timeout=2.0)
@@ -548,14 +546,38 @@ class DshServer:
         if timer is not None:
             timer.cancel()
 
+    # ``start_new_session=True`` makes the child a session and group leader, so
+    # its pid is the group id. Using it directly (rather than ``getpgid``) still
+    # works once the leader has exited and been reaped.
+
     def _signal_group(self, proc: subprocess.Popen[str], sig: int) -> None:
         try:
-            os.killpg(os.getpgid(proc.pid), sig)
-        except (ProcessLookupError, PermissionError, OSError):
-            try:
-                proc.send_signal(sig)
-            except (ProcessLookupError, OSError):
-                pass
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            if proc.poll() is None:
+                try:
+                    proc.send_signal(sig)
+                except (ProcessLookupError, OSError):
+                    pass
+
+    def _group_alive(self, proc: subprocess.Popen[str]) -> bool:
+        """Whether the leader or any other member of its group still exists."""
+        if proc.poll() is None:
+            return True
+        try:
+            os.killpg(proc.pid, 0)
+        except (ProcessLookupError, PermissionError):
+            return False
+        return True
+
+    def _wait_group(self, proc: subprocess.Popen[str], timeout: float) -> bool:
+        """Wait until the whole group is gone; ``False`` on timeout."""
+        deadline = time.monotonic() + timeout
+        while self._group_alive(proc):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
 
     def _close_log(self) -> None:
         with self._lock:
