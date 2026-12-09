@@ -17,6 +17,35 @@ VENV="$ROOT/.venv"
 say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
+# Quote one argument for the Exec key of a desktop entry. The spec applies
+# string unescaping first and Exec quoting second, so inside the double quotes
+# a literal backslash takes four backslashes and ", `, $ take two. A literal %
+# must be written %%.
+desktop_exec_quote() {
+    local s=$1
+    s=${s//\\/\\\\\\\\}
+    s=${s//\"/\\\\\"}
+    s=${s//\`/\\\\\`}
+    s=${s//\$/\\\\\$}
+    s=${s//%/%%}
+    printf '"%s"' "$s"
+}
+
+# Render assets/dsh-desktop.desktop.in for an executable path. Plain bash
+# substitution, because sed would misread |, & or \ in the path.
+render_desktop_entry() {
+    local exec_path=$1 template quoted
+    template=$(<"$ROOT/assets/dsh-desktop.desktop.in")
+    quoted=$(desktop_exec_quote "$exec_path")
+    template=${template//@EXEC@/"$quoted"}
+    template=${template//@ICON@/"$APP_ID"}
+    template=${template//@WMCLASS@/"$APP_ID"}
+    printf '%s\n' "$template"
+}
+
+# Sourcing this file (as the tests do) only defines the helpers above.
+(return 0 2>/dev/null) && return 0
+
 # PyGObject is a distribution package built for the *system* Python. `uv` would
 # otherwise be free to download its own CPython, which cannot see it, so the
 # interpreter is pinned to the system one (override with DSH_DESKTOP_PYTHON).
@@ -112,10 +141,10 @@ install -Dm644 "$ROOT/src/dsh_desktop/icon.svg" "$ICON_DIR/$APP_ID.svg"
 
 say "==> installing desktop entry to $DESKTOP_DIR"
 mkdir -p "$DESKTOP_DIR"
-sed -e "s|@EXEC@|$EXEC|g" \
-    -e "s|@ICON@|$APP_ID|g" \
-    -e "s|@WMCLASS@|$APP_ID|g" \
-    "$ROOT/assets/dsh-desktop.desktop.in" > "$DESKTOP_DIR/$APP_ID.desktop"
+render_desktop_entry "$EXEC" > "$DESKTOP_DIR/$APP_ID.desktop"
+case "$EXEC" in
+    *%*) say "    note: the path contains '%', which some desktops cannot launch; move the checkout if the menu entry fails" ;;
+esac
 chmod 644 "$DESKTOP_DIR/$APP_ID.desktop"
 
 # Both helpers come from optional packages and are only a cache warm-up.
