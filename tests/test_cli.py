@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from dsh_desktop.cli import _parse
+from dsh_desktop.cli import _effective_settings, _parse
 
 
 class ForwardingTests(unittest.TestCase):
@@ -41,6 +45,26 @@ class ForwardingTests(unittest.TestCase):
         self.assertIsNone(args.devtools)
         self.assertIsNone(args.workspace)
         self.assertIsNone(args.config)
+
+
+class ExtraArgsTests(unittest.TestCase):
+    def _settings(self, config: str, argv: list[str]):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text(config)
+            args, forwarded = _parse(["--config", str(path), *argv])
+            environ = {k: v for k, v in os.environ.items() if not k.startswith("DSH_DESKTOP_")}
+            with mock.patch.dict(os.environ, environ, clear=True):
+                return _effective_settings(args, forwarded)
+
+    def test_forwarded_flags_are_added_after_config_args(self) -> None:
+        settings = self._settings('args = ["--model", "x"]\n', ["--patch", "o.yml"])
+        self.assertEqual(settings.extra_args, ("--model", "x", "--patch", "o.yml"))
+
+    def test_config_args_kept_without_forwarded_flags(self) -> None:
+        settings = self._settings('args = ["--model", "x"]\n', ["--port", "5"])
+        self.assertEqual(settings.extra_args, ("--model", "x"))
+        self.assertEqual(settings.port, 5)
 
 
 if __name__ == "__main__":

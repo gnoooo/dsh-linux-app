@@ -223,25 +223,31 @@ def _parse(argv: list[str] | None) -> tuple[argparse.Namespace, tuple[str, ...]]
     return args, tuple(arg for arg in unknown if arg != "--")
 
 
+def _effective_settings(args: argparse.Namespace, forwarded: tuple[str, ...]) -> Settings:
+    """Combine the config file, the environment and the command line."""
+    settings = load_settings(Path(args.config).expanduser() if args.config else None)
+    return apply_overrides(
+        settings,
+        command=args.dsh,
+        host=args.host,
+        port=args.port,
+        workspace=args.workspace,
+        startup_timeout=args.startup_timeout,
+        devtools=args.devtools,
+        zoom=args.zoom,
+        # Pass-through flags are added after `args` from the config rather
+        # than replacing them: a launcher adding `--patch` must not silently
+        # drop the user's own backend arguments.
+        extra_args=(*settings.extra_args, *forwarded) if forwarded else None,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and run the app (or print diagnostics)."""
     args, forwarded = _parse(argv)
 
     try:
-        settings = load_settings(
-            Path(args.config).expanduser() if args.config else None
-        )
-        settings = apply_overrides(
-            settings,
-            command=args.dsh,
-            host=args.host,
-            port=args.port,
-            workspace=args.workspace,
-            startup_timeout=args.startup_timeout,
-            devtools=args.devtools,
-            zoom=args.zoom,
-            extra_args=forwarded or None,
-        )
+        settings = _effective_settings(args, forwarded)
     except ConfigError as exc:
         print(f"{APP_NAME}: {exc}", file=sys.stderr)
         return 2

@@ -24,7 +24,8 @@ Settings are resolved in this order, each level overriding the previous one:
 # How to start DSH. Omit to auto-detect.
 command = ["npx", "-y", "@deepseek-ai/dsh"]
 
-# Extra arguments appended to `dsh web --no-open --port <port>`.
+# Extra arguments for `dsh web`. Options given to dsh-desktop that it does
+# not know itself are added after these.
 args = []
 
 # 0 lets the OS pick a free port.
