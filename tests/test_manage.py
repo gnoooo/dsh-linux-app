@@ -53,7 +53,7 @@ class ScriptShapeTests(unittest.TestCase):
     def test_help_lists_every_command(self) -> None:
         result = run("help")
         self.assertEqual(result.returncode, 0)
-        for command in ("info", "bump", "check", "test", "build", "clean", "codes"):
+        for command in ("info", "bump", "check", "test", "build", "package", "clean", "codes"):
             self.assertIn(command, result.stdout)
 
     def test_codes_lists_exit_codes(self) -> None:

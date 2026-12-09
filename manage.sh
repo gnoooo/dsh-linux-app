@@ -141,6 +141,9 @@ ${BOLD}Usage:${NC}
   $0 ${BLUE}test${NC} [${YELLOW}unittest args${NC}]     Run the unittest suite
   $0 ${BLUE}build${NC} [${YELLOW}wheel|sdist|both${NC}]
                                       Build distributions into dist/
+  $0 ${BLUE}package${NC} [${YELLOW}deb|rpm|arch|all${NC}] [${GREEN}--test${NC}] [${GREEN}--dist DIR${NC}]
+                                      Build system packages in containers into
+                                      dist/packages, optionally install-test them
   $0 ${BLUE}clean${NC} [${YELLOW}cache|build|dist|arch|all${NC}] [${GREEN}--dry-run${NC}] [${GREEN}--yes${NC}]
                                       Remove caches/build artifacts (default: cache)
   $0 ${BLUE}codes${NC}                      Show manage.sh exit codes
@@ -152,15 +155,18 @@ ${BOLD}Examples:${NC}
   $0 bump 0.2.0
   $0 check && $0 test
   $0 build
+  $0 package all --test
   $0 clean all --dry-run
   $0 clean arch --yes
 
 ${BOLD}Version sources:${NC} pyproject.toml, uv.lock, packaging/arch/PKGBUILD and
 .SRCINFO. \`bump\` updates all four; \`check\` fails when they disagree.
 
-${BOLD}Not included:${NC} Rust/Tauri, npm, Flatpak, containers, release publishing.
-Installing the app for the current user stays in scripts/install.sh; the Arch
-package stays in packaging/arch.
+${BOLD}Packages:${NC} \`package\` runs packaging/container.sh in Debian, Fedora and Arch
+containers (podman, or docker; override with DSH_DESKTOP_CONTAINER), exactly as
+the release workflow does. DSH_DESKTOP_REGISTRY=mirror.gcr.io uses a Docker Hub
+mirror. Installing from a checkout for the current user
+stays in scripts/install.sh.
 EOF
 }
 
@@ -187,6 +193,12 @@ if n != 1:
 text, m = re.subn(r"^(\s*)pkgrel = .*$", r"\g<1>pkgrel = 1", text, count=1, flags=re.M)
 if m != 1:
     raise SystemExit(f"{srcinfo}: pkgrel not found")
+# The source URL spells the version out, since .SRCINFO has no variables.
+name = f"dsh_desktop-{version}.tar.gz"
+url = f"https://github.com/gnoooo/dsh-linux-app/releases/download/v{version}/{name}"
+text, k = re.subn(r"^(\s*)source = .*$", rf"\g<1>source = {name}::{url}", text, count=1, flags=re.M)
+if k != 1:
+    raise SystemExit(f"{srcinfo}: source not found")
 pathlib.Path(srcinfo).write_text(text, encoding="utf-8")
 PY
 }
@@ -438,7 +450,7 @@ cmd_check() {
 
   echo "== shell syntax =="
   local f
-  for f in "$REPO_ROOT/manage.sh" "$REPO_ROOT"/scripts/*.sh "$REPO_ROOT"/dev/*.sh "$REPO_ROOT"/dev/hooks/*; do
+  for f in "$REPO_ROOT/manage.sh" "$REPO_ROOT"/scripts/*.sh "$REPO_ROOT"/dev/*.sh "$REPO_ROOT"/dev/hooks/* "$REPO_ROOT"/packaging/*.sh; do
     [ -f "$f" ] || continue
     bash -n "$f" || die_code "$EXIT_DATAERR" "shell syntax: $f"
   done
@@ -502,6 +514,114 @@ cmd_build() {
 
 human_size() {
   if have numfmt; then numfmt --from-unit=1024 --to=iec "$1"; else printf '%s K\n' "$1"; fi
+}
+
+# Images that build each format, and the ones each package is installed on.
+# Debian 12 builds the .deb because it is the oldest supported target.
+PACKAGE_BUILD_IMAGES=(
+  "deb=docker.io/library/debian:12"
+  "rpm=docker.io/library/fedora:latest"
+  "arch=docker.io/library/archlinux:latest"
+)
+PACKAGE_TEST_IMAGES=(
+  "deb=docker.io/library/debian:12"
+  "deb=docker.io/library/debian:13"
+  "deb=docker.io/library/ubuntu:24.04"
+  "rpm=docker.io/library/fedora:latest"
+  "arch=docker.io/library/archlinux:latest"
+)
+PACKAGE_DIR="$DIST_DIR/packages"
+
+container_engine() {
+  if [ -n "${DSH_DESKTOP_CONTAINER:-}" ]; then
+    command -v "$DSH_DESKTOP_CONTAINER" >/dev/null 2>&1 \
+      || die_code "$EXIT_UNAVAILABLE" "container engine not found: $DSH_DESKTOP_CONTAINER"
+    echo "$DSH_DESKTOP_CONTAINER"
+  elif command -v podman >/dev/null 2>&1; then
+    echo podman
+  elif command -v docker >/dev/null 2>&1; then
+    echo docker
+  else
+    die_code "$EXIT_UNAVAILABLE" "podman or docker is required to build packages"
+  fi
+}
+
+run_in_container() {
+  local engine="$1" image="$2"; shift 2
+  # DSH_DESKTOP_REGISTRY=mirror.gcr.io pulls the same official images from a
+  # Docker Hub mirror.
+  if [ -n "${DSH_DESKTOP_REGISTRY:-}" ]; then
+    image="${DSH_DESKTOP_REGISTRY%/}/${image#docker.io/}"
+  fi
+  # label=disable: mount the checkout without relabelling it for SELinux.
+  "$engine" run --rm --security-opt label=disable \
+    -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+    -v "$REPO_ROOT:/src:ro" -v "$PACKAGE_DIR:/out" \
+    "$image" bash /src/packaging/container.sh "$@"
+}
+
+cmd_package() {
+  local -a formats=()
+  local run_tests=0 dist_from=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      deb|rpm|arch) formats+=("$1"); shift ;;
+      all) formats+=(deb rpm arch); shift ;;
+      --test) run_tests=1; shift ;;
+      --dist)
+        [ $# -ge 2 ] || die_code "$EXIT_USAGE" "--dist needs a directory"
+        dist_from="$2"; shift 2 ;;
+      -h|--help) usage; return 0 ;;
+      *) die_code "$EXIT_USAGE" "unknown package argument: $1" ;;
+    esac
+  done
+  [ ${#formats[@]} -gt 0 ] || formats=(deb rpm arch)
+  [ -n "$dist_from" ] || require_cmd uv
+  local engine
+  engine="$(container_engine)"
+
+  # Reproducible timestamps: the time of the last commit.
+  SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$REPO_ROOT" log -1 --format=%ct 2>/dev/null || date +%s)}"
+  export SOURCE_DATE_EPOCH
+
+  if [ -n "$dist_from" ] && [ "$(cd "$dist_from" 2>/dev/null && pwd)" = "$PACKAGE_DIR" ]; then
+    die_code "$EXIT_USAGE" "--dist must not be $PACKAGE_DIR, which is emptied first"
+  fi
+  rm -rf "$PACKAGE_DIR"
+  mkdir -p "$PACKAGE_DIR"
+  if [ -n "$dist_from" ]; then
+    # Package exactly the wheel and sdist given, e.g. the ones a release
+    # publishes, so the Arch checksum matches the uploaded sdist.
+    cp "$dist_from"/dsh_desktop-*-py3-none-any.whl "$dist_from"/dsh_desktop-*.tar.gz "$PACKAGE_DIR"/ \
+      || die_code "$EXIT_NOINPUT" "no wheel and sdist in $dist_from"
+  else
+    uv build --quiet --out-dir "$PACKAGE_DIR" || die_code "$EXIT_ERROR" "uv build failed"
+  fi
+
+  local format entry
+  for format in "${formats[@]}"; do
+    for entry in "${PACKAGE_BUILD_IMAGES[@]}"; do
+      [ "${entry%%=*}" = "$format" ] || continue
+      echo "${BOLD}== build $format (${entry#*=}) ==${NC}"
+      run_in_container "$engine" "${entry#*=}" build "$format" \
+        || die_code "$EXIT_ERROR" "building the $format package failed"
+    done
+  done
+
+  if [ "$run_tests" -eq 1 ]; then
+    for format in "${formats[@]}"; do
+      for entry in "${PACKAGE_TEST_IMAGES[@]}"; do
+        [ "${entry%%=*}" = "$format" ] || continue
+        echo "${BOLD}== test $format on ${entry#*=} ==${NC}"
+        run_in_container "$engine" "${entry#*=}" test "$format" \
+          || die_code "$EXIT_ERROR" "the $format package failed on ${entry#*=}"
+      done
+    done
+  fi
+
+  echo
+  echo "${GREEN}Packages:${NC}"
+  ls -lh "$PACKAGE_DIR" | sed 's/^/  /'
 }
 
 cmd_clean() {
@@ -601,6 +721,7 @@ case "$cmd" in
   check) cmd_check "$@" ;;
   test) cmd_test "$@" ;;
   build) cmd_build "$@" ;;
+  package) cmd_package "$@" ;;
   clean) cmd_clean "$@" ;;
   codes) cmd_codes ;;
   help|-h|--help) usage ;;

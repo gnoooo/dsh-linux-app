@@ -1,0 +1,18 @@
+Package: dsh-desktop
+Version: @VERSION@
+Architecture: all
+Maintainer: @MAINTAINER@
+Installed-Size: @INSTALLED_SIZE@
+Depends: python3 (>= 3.11), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1
+Recommends: xdg-utils
+Suggests: nodejs, npm
+Section: devel
+Priority: optional
+Homepage: https://github.com/gnoooo/dsh-linux-app
+Description: native desktop window for the DeepSeek Harness web GUI
+ dsh-desktop runs `dsh web` from DeepSeek Harness in the background and shows
+ its GUI in a GTK 3 and WebKitGTK window, with its own icon, menu entry and a
+ single instance. The backend starts and stops with the window.
+ .
+ DeepSeek Harness itself and Node.js 24.9 or newer are installed separately,
+ for example with `npm install -g @deepseek-ai/dsh`.
