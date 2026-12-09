@@ -33,27 +33,31 @@ DSH frontend is reimplemented. The app is a launcher plus a WebKitGTK view.
 - **Single instance**: launching it again brings the existing window forward instead of starting a second backend.
 - **Finds the right Node.js**: DSH needs Node 24.9 or newer, and the app picks a suitable Node by version even from a menu launch with a minimal `PATH`.
 - **Launcher friendly**: unknown flags go straight to `dsh web`, the environment is inherited and `--check` works as a preflight with clear exit codes.
-- **Works on any distribution** that provides GTK 3 and WebKitGTK 4.1, with a per-user installer and a native Arch package.
+- **Native packages**: `.deb`, `.rpm` and Arch packages on every release, built in CI with verifiable provenance, plus a from-source installer for any distribution with GTK 3 and WebKitGTK 4.1.
 
 ## Quick start
 
+Download the package for your distribution from the
+[latest release](https://github.com/gnoooo/dsh-linux-app/releases/latest) and
+install it with your package manager:
+
 ```bash
-# 1. Install the GTK and WebKit bindings (Fedora shown, other distros in docs/INSTALL.md)
-sudo dnf install python3-gobject webkit2gtk4.1
-
-# 2. Install dsh-desktop for your user
-git clone https://github.com/gnoooo/dsh-linux-app && cd dsh-linux-app
-./scripts/install.sh
-
-# 3. Check that everything is in place
-dsh-desktop --check
-
-# 4. Launch it from your application menu, or from a terminal
-dsh-desktop
+sudo apt install ./dsh-desktop_X.Y.Z-1_all.deb          # Debian 12+, Ubuntu 24.04+
+sudo dnf install ./dsh-desktop-X.Y.Z-1.noarch.rpm       # Fedora
+sudo pacman -U dsh-desktop-X.Y.Z-1-any.pkg.tar.zst      # Arch and derivatives
 ```
 
-"DeepSeek Harness" now appears in your application menu. DSH itself must be
-reachable as `dsh` on `PATH`, or the app falls back to `npx -y @deepseek-ai/dsh`.
+Then install DeepSeek Harness itself and check that everything is in place:
+
+```bash
+npm install -g @deepseek-ai/dsh
+dsh-desktop --check
+```
+
+"DeepSeek Harness" now appears in your application menu. The packages are built
+and tested by GitHub Actions, and each release carries checksums and build
+provenance attestations to verify them. Other distributions and installing from
+a checkout are covered in [Install](docs/INSTALL.md).
 
 ## Requirements
 
@@ -70,7 +74,7 @@ See [Install](docs/INSTALL.md) for the package names on each distribution.
 
 | Guide | Start here if… |
 |---|---|
-| [Install](docs/INSTALL.md) | you are setting up the bindings, the per-user install or the Arch package. |
+| [Install](docs/INSTALL.md) | you want the packages, want to verify a download, or install from source. |
 | [Usage](docs/USAGE.md) | you want the command-line options, `--check` and the keyboard shortcuts. |
 | [Configuration](docs/CONFIGURATION.md) | you want to change the launcher, port, workspace, zoom or file locations. |
 | [Embedding](docs/EMBEDDING.md) | you are starting dsh-desktop from your own launcher or script. |

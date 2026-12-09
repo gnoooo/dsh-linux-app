@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `.deb`, `.rpm` and Arch packages, built with each distribution's own tools
+  in containers (`./manage.sh package`) and install-tested on Debian 12 and 13,
+  Ubuntu 24.04, Fedora and Arch in CI. The code is installed to
+  `/usr/lib/dsh-desktop`, so the packages keep working across Python upgrades.
+- A release workflow: a `vX.Y.Z` tag drafts a GitHub release with the packages,
+  a ready-to-use `PKGBUILD`, `SHA256SUMS` and build provenance attestations.
+
 ### Changed
+
+- The Arch `PKGBUILD` builds from the sdist attached to the release instead of
+  the local checkout.
 
 - Options passed through to `dsh web` on the command line are now added after
   `args` from `config.toml` instead of replacing them.
