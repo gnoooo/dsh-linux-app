@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from dsh_desktop.cli import _effective_settings, _parse
+from dsh_desktop.cli import _diagnostics, _effective_settings, _parse
+from dsh_desktop.config import Settings
 
 
 class ForwardingTests(unittest.TestCase):
@@ -65,6 +69,41 @@ class ExtraArgsTests(unittest.TestCase):
         settings = self._settings('args = ["--model", "x"]\n', ["--port", "5"])
         self.assertEqual(settings.extra_args, ("--model", "x"))
         self.assertEqual(settings.port, 5)
+
+
+def _exe(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+def _fake_node(path: Path, version: str, runs_scripts: bool) -> None:
+    """A `node` that reports ``version`` and, if new enough, runs the dsh shim."""
+    run = 'echo "dsh 9.9.9"' if runs_scripts else "exit 0"
+    _exe(path, f'#!/bin/sh\nif [ "$1" = --version ]; then echo {version}; else {run}; fi\n')
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_dsh_version_is_probed_with_the_backend_path(self) -> None:
+        """An old system node must not hide the dsh version (the Fedora case)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            system_bin = root / "usr/bin"
+            _fake_node(system_bin / "node", "v22.0.0", runs_scripts=False)
+            for tool in ("sh", "env"):
+                os.symlink(f"/usr/bin/{tool}", system_bin / tool)
+            home = root / "home"
+            _fake_node(home / ".nvm/versions/node/v24.9.0/bin/node", "v24.9.0", True)
+            dsh = root / "opt/dsh"
+            _exe(dsh, "#!/usr/bin/env node\n")
+            environ = {"PATH": str(system_bin), "HOME": str(home)}
+            # Importing GTK calls setlocale(); without these the rest of the
+            # test run would fall back to ASCII.
+            environ.update({k: v for k, v in os.environ.items() if k == "LANG" or k.startswith("LC_")})
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, environ, clear=True), contextlib.redirect_stdout(out):
+                _diagnostics(Settings(command=(str(dsh),), workspace=root))
+            self.assertIn("dsh version  dsh 9.9.9", out.getvalue())
 
 
 if __name__ == "__main__":

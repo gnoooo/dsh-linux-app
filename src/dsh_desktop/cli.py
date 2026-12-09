@@ -187,8 +187,11 @@ def _diagnostics(settings: Settings) -> int:
         print("dsh version  skipped (npx would download the package)")
     else:
         try:
+            # Same PATH as the real launch: the `dsh` shim runs under whichever
+            # `node` resolves first, and an old one prints nothing at all.
             result = subprocess.run(
                 [*command.argv, "--version"],
+                env=backend_env,
                 capture_output=True,
                 text=True,
                 timeout=30,
