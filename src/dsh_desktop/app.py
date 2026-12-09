@@ -13,10 +13,11 @@ import sys
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import APP_ID, APP_NAME  # noqa: E402
+from . import APP_ID, APP_NAME, APP_TITLE  # noqa: E402
 from .config import Settings  # noqa: E402
 from .window import MainWindow  # noqa: E402
 
@@ -58,8 +59,22 @@ class DshDesktopApplication(Gtk.Application):
         Gtk.Application.do_shutdown(self)
 
 
+def set_process_identity() -> None:
+    """Make X11 window managers match our windows to the desktop entry.
+
+    On X11, GTK 3 derives WM_CLASS from the program name (``dsh-desktop``),
+    not from the application id, so the ``StartupWMClass`` of the desktop
+    entry would not match and the taskbar would show a generic icon. Wayland
+    uses the application id already. Must run before GTK opens the display.
+    """
+    GLib.set_prgname(APP_ID)
+    GLib.set_application_name(APP_TITLE)
+    Gdk.set_program_class(APP_ID)
+
+
 def run(settings: Settings) -> int:
     """Run the desktop app until the last window closes."""
+    set_process_identity()
     application = DshDesktopApplication(settings)
 
     def quit_on_signal(*_args: object) -> bool:
@@ -77,4 +92,4 @@ def run(settings: Settings) -> int:
     return application.run(argv)
 
 
-__all__ = ["DshDesktopApplication", "run"]
+__all__ = ["DshDesktopApplication", "run", "set_process_identity"]
