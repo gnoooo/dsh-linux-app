@@ -397,7 +397,12 @@ class DshServer:
     # -- lifecycle -------------------------------------------------------
 
     def start(self) -> None:
-        """Spawn the backend and begin pumping its output."""
+        """Spawn the backend and begin pumping its output.
+
+        This can block for a while (it probes Node.js versions), so a GUI should
+        call it off the main thread. It raises :class:`LaunchError` if
+        :meth:`stop` was called first.
+        """
         if self._proc is not None:
             raise RuntimeError("DshServer.start() called twice")
 
@@ -418,26 +423,39 @@ class DshServer:
             except OSError:
                 self._log_handle = None
 
-        try:
-            self._proc = subprocess.Popen(
-                self.argv(),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                cwd=str(cwd),
-                env=env,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                close_fds=True,
-                # Own process group: stopping the wrapper must also stop the
-                # Node server and anything the agent spawned.
-                start_new_session=True,
-            )
-        except OSError as exc:
+        # start() may run on a worker thread while the window closes. Holding
+        # the lock across the check and the spawn means stop() either runs first
+        # (and the spawn is skipped) or finds a process to stop.
+        with self._lock:
+            cancelled = self._stopping
+            spawn_error: OSError | None = None
+            if not cancelled:
+                try:
+                    self._proc = subprocess.Popen(
+                        self.argv(),
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        cwd=str(cwd),
+                        env=env,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        bufsize=1,
+                        close_fds=True,
+                        # Own process group: stopping the wrapper must also stop
+                        # the Node server and anything the agent spawned.
+                        start_new_session=True,
+                    )
+                except OSError as exc:
+                    spawn_error = exc
+        if cancelled:
             self._close_log()
-            raise LaunchError(f"could not run {self.describe()}: {exc}") from exc
+            raise LaunchError("backend start cancelled")
+        if spawn_error is not None:
+            self._close_log()
+            raise LaunchError(f"could not run {self.describe()}: {spawn_error}") from spawn_error
+        assert self._proc is not None
 
         assert self._proc.stdout is not None and self._proc.stderr is not None
         self._spawn(self._pump, self._proc.stdout, "out")
@@ -536,7 +554,7 @@ class DshServer:
             self._on_exit(code)
 
     def _fire_timeout(self) -> None:
-        if self._url is not None:
+        if self._url is not None or self._stopping:
             return
         if self._on_timeout is not None:
             self._on_timeout()

@@ -11,14 +11,18 @@ GUI answers "authentication required".  Keeping the token URL as the view's
 first-ever navigation (the equivalent of typing it in an address bar) avoids the
 cross-site initiator entirely.
 
-All GTK work happens on the main thread; backend callbacks are marshalled
-through ``GLib.idle_add``.
+All GTK work happens on the main thread. Starting and stopping the backend can
+block for seconds (Node.js probes, SIGTERM grace period), so that runs on worker
+threads, and every backend callback is marshalled through ``GLib.idle_add`` and
+tagged with a generation number, so a callback from a replaced backend is
+ignored.
 """
 
 from __future__ import annotations
 
 import shlex
 import sys
+import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -62,6 +66,9 @@ class MainWindow(Gtk.ApplicationWindow):
         self.set_default_size(1280, 860)
 
         self._server: DshServer | None = None
+        #: Bumped on every (re)start; callbacks from older backends are dropped.
+        self._generation = 0
+        self._workers: list[threading.Thread] = []
         self._origin: tuple[str, str | None, int | None] | None = None
         self._closing = False
         self._app_loaded = False
@@ -272,9 +279,17 @@ class MainWindow(Gtk.ApplicationWindow):
             [*self._command.argv, "web", "--no-open", "--port", str(self.settings.port)]
         )
 
-    def _make_server(self) -> DshServer:
+    def _make_server(self, generation: int) -> DshServer:
         assert self._command is not None
-        return DshServer(
+        server: DshServer
+
+        def on_exit(code: int) -> None:
+            # Runs on the watcher thread, so the slow Node probe stays off the
+            # GTK main loop.
+            node = server.node_version() if code == 0 and server.url is None else None
+            GLib.idle_add(self._on_backend_exit, generation, code, server.tail(80), node)
+
+        server = DshServer(
             self._command,
             extra_args=self.settings.extra_args,
             host=self.settings.host,
@@ -282,36 +297,62 @@ class MainWindow(Gtk.ApplicationWindow):
             workspace=self.settings.workspace,
             startup_timeout=self.settings.startup_timeout,
             log_path=log_file(),
-            on_url=lambda url: GLib.idle_add(self._on_backend_url, url),
-            on_exit=lambda code: GLib.idle_add(self._on_backend_exit, code),
-            on_timeout=lambda: GLib.idle_add(self._on_backend_slow),
+            on_url=lambda url: GLib.idle_add(self._on_backend_url, generation, url),
+            on_exit=on_exit,
+            on_timeout=lambda: GLib.idle_add(self._on_backend_slow, generation),
         )
+        return server
 
-    def _start_backend(self) -> bool:
+    def _current(self, generation: int) -> bool:
+        return not self._closing and generation == self._generation
+
+    def _start_backend(self, previous: DshServer | None = None) -> bool:
+        """Start a new backend on a worker thread, after stopping ``previous``."""
+        self._generation += 1
+        generation = self._generation
         self._server = None
+        server: DshServer | None = None
         if self._command_error is not None:
             self._show_error(self._command_error)
+        else:
+            server = self._make_server(generation)
+            self._server = server
+        if server is None and previous is None:
             return False
-        try:
-            server = self._make_server()
-            server.start()
-        except (LaunchError, OSError) as exc:
-            self._server = None
-            self._show_error(str(exc))
-            return False
-        self._server = server
+
+        def work() -> None:
+            if previous is not None:
+                previous.stop()
+            if server is None:
+                return
+            try:
+                server.start()
+            except (LaunchError, OSError) as exc:
+                GLib.idle_add(self._on_start_failed, generation, str(exc))
+
+        self._workers = [t for t in self._workers if t.is_alive()]
+        worker = threading.Thread(target=work, name="dsh-backend", daemon=True)
+        self._workers.append(worker)
+        worker.start()
         return False
 
     def _restart_backend(self) -> bool:
-        if self._server is not None:
-            self._server.stop()
-            self._server = None
+        previous = self._server
+        self._server = None
         self._origin = None
         self._app_loaded = False
         self._show_loading()
-        return self._start_backend()
+        return self._start_backend(previous)
 
-    def _on_backend_url(self, url: str) -> bool:
+    def _on_start_failed(self, generation: int, message: str) -> bool:
+        if self._current(generation):
+            self._server = None
+            self._show_error(message)
+        return False
+
+    def _on_backend_url(self, generation: int, url: str) -> bool:
+        if not self._current(generation):
+            return False
         self._origin = _origin(url)
         self.set_title(APP_TITLE)
         self._app_loaded = True
@@ -321,14 +362,14 @@ class MainWindow(Gtk.ApplicationWindow):
         self._webview.load_uri(url)
         return False
 
-    def _on_backend_exit(self, code: int) -> bool:
-        if self._closing:
+    def _on_backend_exit(
+        self, generation: int, code: int, output: str, node: str | None
+    ) -> bool:
+        if not self._current(generation):
             return False
-        output = self._server.tail(80) if self._server is not None else ""
         if self._origin is None and code == 0:
             # DSH requires Node >= 24.9 and exits silently on an older runtime,
             # so "exit 0 before any URL" almost always means the wrong Node.
-            node = self._server.node_version() if self._server is not None else None
             used = f" This session used Node.js {node}." if node else ""
             message = (
                 "The backend exited before it reported its address. DeepSeek "
@@ -340,8 +381,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self._show_error(message, output)
         return False
 
-    def _on_backend_slow(self) -> bool:
-        if self._origin is not None:
+    def _on_backend_slow(self, generation: int) -> bool:
+        if not self._current(generation) or self._origin is not None:
             return False
         self._loading_title.set_markup("<span size='x-large' weight='bold'>Still starting…</span>")
         self._loading_subtitle.set_text(
@@ -476,10 +517,25 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def shutdown(self) -> None:
         """Stop the backend. Idempotent, and safe to call from any shutdown path."""
+        if self._closing:
+            return
         self._closing = True
-        if self._server is not None:
-            self._server.stop()
-            self._server = None
+        self._generation += 1
+        server = self._server
+        self._server = None
+        # Stopping can take the whole SIGTERM grace period; get the window off
+        # the screen first so closing feels immediate.
+        self.hide()
+        display = self.get_display()
+        if display is not None:
+            display.flush()
+        if server is not None:
+            # Marks the server as stopping, so a worker still inside start()
+            # spawns nothing.
+            server.stop()
+        for worker in self._workers:
+            worker.join(timeout=20.0)
+        self._workers = []
 
     def _on_destroy(self, *_args: object) -> None:
         self.shutdown()

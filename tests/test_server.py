@@ -268,6 +268,15 @@ class DshServerTests(unittest.TestCase):
                 os.kill(child, 9)
             self.assertFalse(alive, "a grandchild survived DshServer.stop()")
 
+    def test_start_after_stop_spawns_nothing(self) -> None:
+        """A window closed while a worker thread is starting the backend."""
+        server = self._server(_EMIT_URL, startup_timeout=0)
+        server.stop()
+        with self.assertRaises(LaunchError):
+            server.start()
+        self.assertIsNone(server.pid)
+        self.assertFalse(server.running)
+
     def test_extra_args_come_before_the_app_flags(self) -> None:
         """A launcher flag such as --patch must precede --no-open.
 
