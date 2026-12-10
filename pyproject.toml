@@ -1,6 +1,6 @@
 [project]
 name = "dsh-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lightweight native Linux desktop window for the DeepSeek Harness web GUI"
 readme = "README.md"
 authors = [{ name = "gnoooo", email = "legnokki@gmail.com" }]

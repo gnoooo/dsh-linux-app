@@ -1,6 +1,6 @@
 pkgbase = dsh-desktop
 	pkgdesc = Lightweight native desktop window for the DeepSeek Harness web GUI
-	pkgver = 0.1.0
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/gnoooo/dsh-linux-app
 	arch = any
@@ -15,7 +15,7 @@ pkgbase = dsh-desktop
 	optdepends = nodejs: run the DeepSeek Harness backend (Node.js >= 24.9)
 	optdepends = npm: install dsh with npm, or let the app fall back to npx
 	optdepends = xdg-utils: open links from the GUI in your default browser
-	source = dsh_desktop-0.1.0.tar.gz::https://github.com/gnoooo/dsh-linux-app/releases/download/v0.1.0/dsh_desktop-0.1.0.tar.gz
+	source = dsh_desktop-0.2.0.tar.gz::https://github.com/gnoooo/dsh-linux-app/releases/download/v0.2.0/dsh_desktop-0.2.0.tar.gz
 	sha256sums = SKIP
 
 pkgname = dsh-desktop

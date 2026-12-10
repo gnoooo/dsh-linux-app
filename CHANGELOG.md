@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
 ### Added
 
 - `.deb`, `.rpm` and Arch packages, built with each distribution's own tools
@@ -20,7 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Arch `PKGBUILD` builds from the sdist attached to the release instead of
   the local checkout.
-
 - Options passed through to `dsh web` on the command line are now added after
   `args` from `config.toml` instead of replacing them.
 - The backend log is created owner-only (0600) and the GUI token is masked in it.
@@ -86,5 +87,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Arch PKGBUILD invokes `python3`, so a stray `python` earlier on `PATH`
   cannot break `makepkg`.
 
-[Unreleased]: https://github.com/gnoooo/dsh-linux-app/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/gnoooo/dsh-linux-app/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/gnoooo/dsh-linux-app/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/gnoooo/dsh-linux-app/releases/tag/v0.1.0

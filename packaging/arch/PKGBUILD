@@ -9,7 +9,7 @@
 # The code is installed to /usr/lib/dsh-desktop rather than site-packages, so
 # the package keeps working across Python upgrades without a rebuild.
 pkgname=dsh-desktop
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Lightweight native desktop window for the DeepSeek Harness web GUI"
 arch=(any)
