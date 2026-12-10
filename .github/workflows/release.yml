@@ -110,11 +110,11 @@ jobs:
       - name: Download distributions and packages
         uses: actions/download-artifact@v7
         with:
-          path: assets
+          path: release-assets
           merge-multiple: true
 
       - name: Write checksums
-        working-directory: assets
+        working-directory: release-assets
         run: |
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
@@ -122,7 +122,7 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v3
         with:
-          subject-path: assets/*
+          subject-path: release-assets/*
 
       - name: Extract release notes from CHANGELOG.md
         run: |
@@ -130,7 +130,11 @@ jobs:
           awk -v v="$version" '
             $0 ~ "^## \\[" v "\\]" { on = 1; next }
             on && /^## \[/ { exit }
-            on { print }
+            # GitHub keeps single line breaks in release notes, so join the
+            # wrapped lines of each list item back into one line.
+            on && /^  [^ ]/ && held { sub(/^ +/, ""); buf = buf " " $0; next }
+            on { if (held) print buf; buf = $0; held = 1 }
+            END { if (held) print buf }
           ' CHANGELOG.md > notes.md
           if [ ! -s notes.md ]; then
             echo "CHANGELOG.md has no section for $version" >&2
@@ -150,7 +154,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" assets/* \
+          gh release create "$TAG" release-assets/* \
             --draft --verify-tag \
             --title "dsh-desktop ${TAG#v}" \
             --notes-file notes.md
